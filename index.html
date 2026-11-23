@@ -203,6 +203,8 @@ details p,details ul{font-size:14.5px;margin:8px 0 0}details ul{padding-left:18p
 .lbl.empty{justify-content:flex-start;align-items:center;gap:16px;margin-bottom:14px}.lbl.empty svg.b{width:44px;flex:none}
 .lb{position:fixed;inset:0;z-index:70;background:rgba(10,4,6,.92);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px}
 .lb.on{display:flex}.lb img{max-width:100%;max-height:calc(100% - 40px);object-fit:contain;border-radius:6px}.lb span{color:#ddd;font-size:13px}
+.busy{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(20,8,12,.35)}.busy.on{display:flex}
+.busy div{background:var(--card);color:var(--ink);border-radius:14px;padding:14px 18px;font-size:15px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 18px);transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:60;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px;margin-right:6px}
@@ -310,13 +312,30 @@ const LS = 'wine.v1';
 const LONG_OPTS = [[1,'한 달'],[3,'3개월'],[6,'6개월'],[12,'12개월'],[18,'1년 반'],[24,'2년'],[36,'3년'],[48,'4년'],[60,'5년 이상']];
 const longLabel = m => (LONG_OPTS.find(o => o[0] == m) || [m, m + '개월'])[1].replace(' 이상', '');
 const defSettings = () => ({ nickname:'와알못', longMonths:24, sort:'recent', createdAt: today() });
+const IDB_NAME = 'wine-app', IDB_STORE = 'kv';
+let idbP = null;
+function idb(){ if(!idbP) idbP = new Promise((res, rej) => { if(!window.indexedDB) return rej('no idb'); const r = indexedDB.open(IDB_NAME, 1);
+  r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }).catch(e => { idbP = null; throw e; }); return idbP; }
+async function idbGet(k){ const d = await idb(); return new Promise((res, rej) => { const q = d.transaction(IDB_STORE).objectStore(IDB_STORE).get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+async function idbSet(k, v){ const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(IDB_STORE, 'readwrite'); t.objectStore(IDB_STORE).put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
 const Store = {
   mode:'local', db:null, uid:null, chains:{},
   S:{ settings:defSettings(), wines:{}, tastings:{}, market:{} },
-  loadLocal(){ try{ const raw = localStorage.getItem(LS); if(!raw) return; const d = JSON.parse(raw);
-    this.S.wines = d.wines || {}; this.S.tastings = d.tastings || {}; this.S.market = d.market || {}; this.S.settings = {...defSettings(), ...(d.settings || {})}; }catch(e){} },
-  saveLocal(){ try{ localStorage.setItem(LS, JSON.stringify(this.S)); }catch(e){
-    try{ const lite = JSON.parse(JSON.stringify(this.S)); for(const k of ['wines','tastings']) Object.values(lite[k]).forEach(x => { delete x.photo; delete x.neckPhoto; }); localStorage.setItem(LS, JSON.stringify(lite)); }catch(_){} } },
+  apply(d){ if(!d) return; this.S.wines = d.wines || {}; this.S.tastings = d.tastings || {}; this.S.market = d.market || {}; this.S.settings = {...defSettings(), ...(d.settings || {})}; },
+  async loadLocal(){
+    let d = null;
+    try{ d = await idbGet('state'); }catch(e){}
+    if(!d){ try{ const raw = localStorage.getItem(LS); if(raw){ d = JSON.parse(raw); this.apply(d); await this.flush(); } }catch(e){} return; }
+    this.apply(d);
+  },
+  /* 사진까지 담아야 해서 브라우저의 큰 저장소(IndexedDB)에 저장. 안 되는 브라우저만 예전 방식 */
+  saveLocal(){ clearTimeout(this._t); this._t = setTimeout(() => this.flush(), 250); },
+  async flush(){
+    const snap = JSON.parse(JSON.stringify(this.S));
+    try{ await idbSet('state', snap); try{ localStorage.removeItem(LS); }catch(e){} return; }catch(e){}
+    try{ localStorage.setItem(LS, JSON.stringify(snap)); }
+    catch(e){ toast('저장 공간이 부족해서 마지막 변경을 저장하지 못했어요. 더보기에서 백업 후 오래된 사진을 정리해주세요.', 5000); }
+  },
   lib(){ return this.db.doc('data/users/' + this.uid + '/lib'); },
   enqueue(key, fn){
     const p = (this.chains[key] || Promise.resolve()).then(fn).catch(e => {
@@ -533,10 +552,41 @@ $('#lb').addEventListener('click', () => $('#lb').classList.remove('on'));
 $('#mw').addEventListener('click', e => { if(e.target.id === 'mw') closeSheet(); });
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('#mw').classList.contains('on')) closeSheet(); });
 
-function pickFile(accept){
-  return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
+/* 휴대폰에서 카메라·사진첩을 다녀오는 동안 입력칸이 사라지면 사진이 안 돌아오는 문제가 있어, 화면에 붙여둔 채로 기다림 */
+function pickImage(accept, capture){
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept || 'image/*';
+    if(capture) i.setAttribute('capture', capture);
+    i.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+    document.body.appendChild(i);
+    let done = false;
+    const finish = f => { if(done) return; done = true; setTimeout(() => i.remove(), 1000); res(f); };
+    i.addEventListener('change', () => { const f = i.files && i.files[0]; if(f && /image/.test(i.accept)) busy('사진 불러오는 중…'); finish(f || null); });
+    i.addEventListener('cancel', () => finish(null));
+    i.click();
+  });
 }
-function loadImg(file){ return new Promise((res, rej) => { const u = URL.createObjectURL(file); const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = u; }); }
+const pickFile = accept => pickImage(accept);
+/* 불러오는 중 표시 */
+function busy(msg){ let b = $('#busy'); if(!b){ b = document.createElement('div'); b.id = 'busy'; b.className = 'busy'; document.body.appendChild(b); }
+  b.innerHTML = `<div><span class="spin"></span>${esc(msg)}</div>`; b.classList.add('on'); clearTimeout(busy._t); busy._t = setTimeout(unbusy, 20000); }
+function unbusy(){ const b = $('#busy'); if(b) b.classList.remove('on'); }
+function loadImg(file, max = 2400){
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => {
+      const W = im.naturalWidth, H = im.naturalHeight, s = Math.min(1, max / Math.max(W, H));
+      if(s >= 1){ unbusy(); return res(im); }
+      /* 아주 큰 사진(1,200만~4,800만 화소)은 휴대폰 메모리가 모자라 멈추므로 먼저 줄여서 씀 */
+      try{ const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+        c.toBlob(bl => { if(!bl){ unbusy(); return res(im); } const im2 = new Image(); im2.onload = () => { unbusy(); res(im2); }; im2.onerror = () => { unbusy(); res(im); }; im2.src = URL.createObjectURL(bl); }, 'image/jpeg', .9);
+      }catch(e){ unbusy(); res(im); }
+    };
+    im.onerror = () => { unbusy(); toast(/heic|heif/i.test(file.type || file.name || '') ? '이 사진 형식(HEIC)은 열 수 없어요. 다른 사진을 골라주세요.' : '사진을 열지 못했어요. 다른 사진으로 해주세요.', 3500); rej({code:'decode'}); };
+    im.src = u;
+  });
+}
 function shrink(img, max = 1024){
   const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
   const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
@@ -653,9 +703,7 @@ function wineDetail(w){
     </div>`);
 }
 
-function pickCamera(){
-  return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment'); i.onchange = () => res(i.files[0] || null); i.click(); });
-}
+const pickCamera = () => pickImage('image/*', 'environment');
 /* 코르크 오픈 / 잔 사진: 바로 찍기 또는 보관함에서 고르기, 잔 사진은 한 장만 (새로 올리면 바뀜) */
 function corkSheet(w){
   const opened = !!w.openedAt, hasPhoto = !!(w.glass || []).length;
@@ -1404,7 +1452,7 @@ function viewMore(){
   <div class="card"><div class="maker"><div class="avatar">궁</div><div style="flex:1"><div style="font-weight:700">궁뎅이형</div><div class="muted small">“와알못도 즐겁게 홀짝일 수 있도록 만들었어요.”</div></div></div>
     <div class="mlinks"><button class="btn soft sm" data-act="maker-insta">인스타그램</button><button class="btn soft sm" data-act="maker-mail">문의</button></div></div>
   <div class="list-h">앱 정보</div><div class="card small">
-    <div class="row between"><span>와알못의 홀짝 시음기</span><span class="muted">v1.5 · 웹앱</span></div>
+    <div class="row between"><span>와알못의 홀짝 시음기</span><span class="muted">v1.6 · 웹앱</span></div>
     <p class="note" style="margin:8px 0 0">와인 공부 탭의 정보 소스는 와인21, Vivino, Wine Folly, Wine Spectator, Wine Advocate, Jancis Robinson, Decanter 등 널리 인용되는 매체를 골라 정리했어요. AI 기능은 연결한 Gemini가 도와드려요.</p></div>`;
 }
 function geminiSheet(){
@@ -1539,10 +1587,11 @@ document.addEventListener('click', e => {
   e.preventDefault(); fn(el);
 });
 
-Store.loadLocal();
-render();
-Store.connect();
-caps();
+let booted = false;
+Store.loadLocal().catch(() => {}).then(() => { booted = true; render(); Store.connect(); caps(); });
+setTimeout(() => { if(!booted) render(); }, 1500);
+try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){}
+window.addEventListener('pagehide', () => { if(Store._t){ clearTimeout(Store._t); Store.flush(); } });
 }
 </script>
 </body>
