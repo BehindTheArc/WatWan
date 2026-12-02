@@ -205,6 +205,7 @@ details p,details ul{font-size:14.5px;margin:8px 0 0}details ul{padding-left:18p
 .lb.on{display:flex}.lb img{max-width:100%;max-height:calc(100% - 40px);object-fit:contain;border-radius:6px}.lb span{color:#ddd;font-size:13px}
 .busy{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(20,8,12,.35)}.busy.on{display:flex}
 .busy div{background:var(--card);color:var(--ink);border-radius:14px;padding:14px 18px;font-size:15px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.upb{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 10px);transform:translateX(-50%);z-index:30;border:none;background:var(--wine);color:#fff;border-radius:99px;padding:10px 16px;font-size:14px;box-shadow:0 8px 20px rgba(60,10,25,.3);white-space:nowrap;max-width:calc(100% - 24px)}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 18px);transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:60;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px;margin-right:6px}
@@ -392,6 +393,7 @@ let SAMPLE = null, DL = null;
 const GKEY = 'wine.gemini';
 const gemKey = () => { try{ return localStorage.getItem(GKEY) || ''; }catch(e){ return ''; } };
 const BUILD_GH = true;
+const APP_VER = '1.8';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
 const GEM_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 const AUTO_AI_EN = !BUILD_GH;   /* GitHub판은 영문 변환에 AI를 쓰지 않음(무료 할당량 아끼기) */
 async function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
@@ -1464,8 +1466,11 @@ function viewMore(){
   <div class="card"><div class="maker"><div class="avatar">궁</div><div style="flex:1"><div style="font-weight:700">궁뎅이형</div><div class="muted small">“와알못도 즐겁게 홀짝일 수 있도록 만들었어요.”</div></div></div>
     <div class="mlinks"><button class="btn soft sm" data-act="maker-insta">인스타그램</button><button class="btn soft sm" data-act="maker-mail">문의</button></div></div>
   <div class="list-h">앱 정보</div><div class="card small">
-    <div class="row between"><span>와알못의 홀짝 시음기</span><span class="muted">v1.7 · 웹앱</span></div>
-    <p class="note" style="margin:8px 0 0">와인 공부 탭의 정보 소스는 와인21, Vivino, Wine Folly, Wine Spectator, Wine Advocate, Jancis Robinson, Decanter 등 널리 인용되는 매체를 골라 정리했어요. AI 기능은 연결한 Gemini가 도와드려요.</p></div>`;
+    <div class="row between"><span>와알못의 홀짝 시음기</span><span class="muted">v${APP_VER} · ${BUILD_GH ? '웹앱' : '2026.11'}</span></div>
+    <p class="note" style="margin:8px 0 0">와인 공부 탭의 정보 소스는 와인21, Vivino, Wine Folly, Wine Spectator, Wine Advocate, Jancis Robinson, Decanter 등 널리 인용되는 매체를 골라 정리했어요. AI 기능은 연결한 Gemini가 도와드려요.</p></div>
+  ${BUILD_GH ? `<div class="list-h">업데이트</div><div class="list">
+    <button class="li" data-act="update-check">새 버전 읽어오기 <span class="r" id="up-r">지금 v${APP_VER} ›</span></button></div>
+    <p class="note" style="margin:6px 4px 0">GitHub에 새 파일을 올렸는데 화면이 그대로일 때 눌러주세요. 올린 직후에는 GitHub 반영까지 몇 분 걸릴 수 있어요.</p>` : ''}`;
 }
 function geminiSheet(){
   const has = !!gemKey();
@@ -1491,6 +1496,38 @@ function geminiSheet(){
       sv.disabled = false; };
     const del = p.querySelector('#gk-del'); if(del) del.onclick = () => { try{ localStorage.removeItem(GKEY); }catch(e){} useGemini(); closeSheet(); render(); toast('키를 지웠어요'); };
   }});
+}
+/* ---- 새 버전 읽어오기 (GitHub판) ---- */
+const verNum = v => String(v || '0').split('.').map(Number).reduce((a, x) => a * 1000 + (x || 0), 0);
+async function fetchLatestVer(){
+  const r = await fetch('./index.html?check=' + Date.now(), {cache:'no-store'});
+  if(!r.ok) throw {code:'http'};
+  const t = await r.text(); const m = t.match(/const APP_VER = '([\d.]+)'/);
+  return m ? m[1] : '';
+}
+async function updateCheck(silent){
+  const row = $('#up-r'); if(!silent && row) row.innerHTML = '<span class="spin"></span>확인 중…';
+  let latest = '';
+  try{ latest = await fetchLatestVer(); }catch(e){ if(!silent){ if(row) row.textContent = `지금 v${APP_VER} ›`; toast('GitHub에 연결하지 못했어요. 인터넷 연결을 확인해주세요.'); } return; }
+  if(row) row.textContent = `지금 v${APP_VER} ›`;
+  if(latest && verNum(latest) > verNum(APP_VER)){ updateBanner(latest); if(!silent) updateSheet(latest); }
+  else if(!silent) toast(`최신 버전이에요 (v${APP_VER}). 방금 올렸다면 몇 분 뒤 다시 눌러주세요.`, 3500);
+}
+function updateSheet(latest){
+  openSheet(`<h2>새 버전 v${esc(latest)}이 있어요</h2><p class="small">지금 쓰는 버전은 v${esc(APP_VER)}이에요. 저장된 기록은 그대로 남아요.</p>
+    <button class="btn block" data-act="update-go">지금 새 버전 불러오기</button>`);
+}
+function updateBanner(latest){
+  if($('#upb')) return;
+  const b = document.createElement('button'); b.id = 'upb'; b.className = 'upb'; b.dataset.act = 'update-go';
+  b.innerHTML = `✨ 새 버전 v${esc(latest)}이 있어요 · <b>불러오기</b>`; document.body.appendChild(b);
+}
+async function updateGo(){
+  busy('새 버전 불러오는 중…');
+  try{ await Store.flush(); }catch(e){}
+  /* 브라우저가 기억하던 예전 화면을 버리고, 주소에 시간값을 붙여 새로 받기 */
+  try{ await Promise.all([fetch('./', {cache:'reload'}), fetch('./index.html', {cache:'reload'})]); }catch(e){}
+  location.replace(location.pathname + '?v=' + Date.now() + location.hash);
 }
 function nickSheet(){
   openSheet(`<h2>닉네임 변경</h2><form id="nf"><label class="f"><span>닉네임</span><input name="n" maxlength="16" value="${esc(S().settings.nickname)}"></label><button class="btn block">저장</button></form>`, { onMount(p){
@@ -1579,6 +1616,8 @@ const ACT = {
   'band': el => { learnUI.band = el.dataset.v; render(); },
   'ai-q': el => aiAsk(el.dataset.v),
   'nick': () => nickSheet(),
+  'update-check': () => updateCheck(false),
+  'update-go': () => updateGo(),
   'gemini': () => geminiSheet(),
   'backup': () => backup(),
   'restore': () => restore(),
@@ -1601,7 +1640,7 @@ document.addEventListener('click', e => {
 });
 
 let booted = false;
-Store.loadLocal().catch(() => {}).then(() => { booted = true; render(); Store.connect(); caps(); });
+Store.loadLocal().catch(() => {}).then(() => { booted = true; render(); Store.connect(); caps(); if(BUILD_GH) setTimeout(() => updateCheck(true), 2500); });
 setTimeout(() => { if(!booted) render(); }, 1500);
 try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){}
 window.addEventListener('pagehide', () => { if(Store._t){ clearTimeout(Store._t); Store.flush(); } });
