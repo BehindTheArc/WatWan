@@ -136,6 +136,11 @@ label.f textarea{min-height:84px;resize:vertical}
 .sl .h em{font-style:normal;color:var(--wine);font-weight:700}
 .sl input{width:100%;accent-color:var(--wine);height:32px}
 .sl .ends{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:-4px}
+.lv{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:6px 0 8px}
+.lv button{min-height:40px;border:1px solid var(--line);background:var(--card);border-radius:10px;font-size:15px;font-weight:600;color:var(--muted);touch-action:manipulation}
+.lv button.fill{background:color-mix(in srgb,var(--wine) 16%,var(--card));border-color:color-mix(in srgb,var(--wine) 30%,var(--line));color:var(--wine)}
+.lv button.cur{background:var(--wine);border-color:var(--wine);color:#fff}
+.lv + input + .ends{margin-top:0}
 .photo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center;background:var(--soft);border-radius:16px;padding:12px;margin-bottom:14px}
 .photo svg{width:56px;height:auto}
 .crop{position:relative;margin:0 auto 12px;overflow:hidden;border-radius:10px;background:#000;touch-action:none;cursor:grab}
@@ -393,7 +398,7 @@ let SAMPLE = null, DL = null;
 const GKEY = 'wine.gemini';
 const gemKey = () => { try{ return localStorage.getItem(GKEY) || ''; }catch(e){ return ''; } };
 const BUILD_GH = true;
-const APP_VER = '1.8';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
+const APP_VER = '1.9';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
 const GEM_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 const AUTO_AI_EN = !BUILD_GH;   /* GitHub판은 영문 변환에 AI를 쓰지 않음(무료 할당량 아끼기) */
 async function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
@@ -848,7 +853,9 @@ function tastingForm(t = {}, wine = null){
       <div class="muted small" style="margin-bottom:4px">재구매 의사</div>
       <div class="seg" id="tf-rb">${REBUY.map(r => `<button type="button" data-v="${r.v}" class="${rebuy === r.v ? 'on' : ''}">${r.n}</button>`).join('')}</div>
       <div class="list-h" style="margin-top:4px">맛의 특징</div>
-      ${TRAITS.map(x => `<div class="sl"><div class="h"><span>${x.n}</span><em id="tv-${x.k}">${tr[x.k]}</em></div><input type="range" name="${x.k}" min="0" max="5" step="1" value="${tr[x.k]}"><div class="ends"><span>${x.a}</span><span>${x.b}</span></div></div>`).join('')}
+      ${TRAITS.map(x => `<div class="sl"><div class="h"><span>${x.n}</span><em id="tv-${x.k}">${tr[x.k]}</em></div>
+        <div class="lv" data-k="${x.k}" role="radiogroup" aria-label="${x.n}">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" aria-checked="${n === +tr[x.k]}" data-v="${n}" class="${n === +tr[x.k] ? 'cur' : n > 0 && n < +tr[x.k] ? 'fill' : ''}">${n}</button>`).join('')}</div>
+        <input type="hidden" name="${x.k}" value="${tr[x.k]}"><div class="ends"><span>${x.a}</span><span>${x.b}</span></div></div>`).join('')}
       <div class="muted small" style="margin:4px 0 6px">텍스처 (질감)</div>
       <div class="chips" id="tf-tx" style="margin-bottom:14px">${TEXTURES.map(x => `<button type="button" class="chip ${texture.includes(x) ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
       <div class="muted small" style="margin:4px 0 6px">느껴진 향</div>
@@ -863,7 +870,11 @@ function tastingForm(t = {}, wine = null){
       p.querySelectorAll('#tf-rb button').forEach(b => b.onclick = () => { rebuy = +b.dataset.v; p.querySelectorAll('#tf-rb button').forEach(x => x.classList.toggle('on', x === b)); });
       const multi = (sel, arr) => p.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { const v = b.dataset.v, i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i, 1); b.classList.toggle('on', i < 0); });
       multi('#tf-tx', texture); multi('#tf-ar', aromas);
-      TRAITS.forEach(x => f[x.k].oninput = () => p.querySelector('#tv-' + x.k).textContent = f[x.k].value);
+      /* 수치는 끌기 대신 눌러서 고르기: 스크롤하다가 값이 바뀌지 않게 */
+      p.querySelectorAll('.lv').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => {
+        const v = +b.dataset.v, k = g.dataset.k; f[k].value = v; p.querySelector('#tv-' + k).textContent = v;
+        g.querySelectorAll('button').forEach(x => { const n = +x.dataset.v; x.className = n === v ? 'cur' : n > 0 && n < v ? 'fill' : ''; x.setAttribute('aria-checked', n === v); });
+      }));
       f.onsubmit = e => { e.preventDefault();
         if(!rating){ toast('별점을 골라주세요'); return; }
         if(rebuy === null){ toast('재구매 의사를 골라주세요'); return; }
@@ -1633,6 +1644,17 @@ const ACT = {
     <a class="btn soft block" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px" href="mailto:sadfinga@naver.com?subject=${encodeURIComponent('[와알못의 홀짝 시음기] 문의')}">메일 앱으로 보내기</a>
     <p class="note" style="margin-top:10px">메일 앱이 열리지 않으면 주소를 복사해서 보내주세요.</p>`, { onMount(p){ p.querySelector('#mk-mail-copy').onclick = () => copyText('sadfinga@naver.com'); } })
 };
+/* 스크롤하던 손가락이 칩·별점·수치 버튼을 누른 것으로 처리되지 않게 막기 */
+const TapGuard = { lastScroll:0, down:null };
+document.addEventListener('scroll', () => { TapGuard.lastScroll = Date.now(); }, true);
+document.addEventListener('pointerdown', e => { TapGuard.down = {x:e.clientX, y:e.clientY, t:Date.now(), type:e.pointerType}; }, true);
+document.addEventListener('click', e => {
+  const d = TapGuard.down; if(!d || d.type === 'mouse') return;
+  const t = e.target.closest('#sheet .chip, #sheet .lv button, #sheet .starin button, #sheet .seg button'); if(!t) return;
+  const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10;
+  const scrolling = TapGuard.lastScroll > d.t - 120;   /* 누르기 직전·도중에 화면이 움직였으면 스크롤 동작으로 봄 */
+  if(moved || scrolling){ e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if(!el) return;
   const fn = ACT[el.dataset.act]; if(!fn) return;
