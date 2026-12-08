@@ -116,6 +116,14 @@ button.cell:hover svg,button.cell:focus-visible svg{transform:translateY(-5px)}
 .mw.on{pointer-events:auto}
 .sheet{position:relative;width:100%;max-width:500px;max-height:100%;overflow:auto;overscroll-behavior:contain;background:var(--bg);border-radius:22px;padding:14px 18px 22px;box-shadow:0 24px 60px rgba(20,5,10,.35);opacity:0;transform:scale(.96) translateY(10px);transition:opacity .2s,transform .2s ease}
 .mw.on .sheet{opacity:1;transform:none}
+/* 모바일: 팝업이 화면 폭에 꽉 차고, 좌우로는 절대 흔들리지 않게 */
+.sheet{overflow-x:hidden;touch-action:pan-y}
+.sheet input,.sheet select,.sheet textarea{max-width:100%;min-width:0}
+.sheet input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;text-align:left}
+.sheet img,.sheet svg{max-width:100%}
+.sheet .crop img{max-width:none!important}
+html,body{overscroll-behavior-x:none}
+@media(max-width:600px){.mw{padding-left:6px;padding-right:6px}.sheet{max-width:none;padding-left:14px;padding-right:14px;border-radius:18px}}
 .sheet h2{font-family:var(--serif);font-size:22px;margin:4px 48px 14px 0}
 .sheet .x{position:sticky;top:0;float:right;z-index:3;margin:0 -6px 0 0;width:40px;height:40px;border:none;background:var(--soft);border-radius:50%;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 label.f{display:block;margin-bottom:12px}
@@ -398,7 +406,7 @@ let SAMPLE = null, DL = null;
 const GKEY = 'wine.gemini';
 const gemKey = () => { try{ return localStorage.getItem(GKEY) || ''; }catch(e){ return ''; } };
 const BUILD_GH = true;
-const APP_VER = '1.9';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
+const APP_VER = '2.0';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
 const GEM_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 const AUTO_AI_EN = !BUILD_GH;   /* GitHub판은 영문 변환에 AI를 쓰지 않음(무료 할당량 아끼기) */
 async function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
