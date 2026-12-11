@@ -406,7 +406,7 @@ let SAMPLE = null, DL = null;
 const GKEY = 'wine.gemini';
 const gemKey = () => { try{ return localStorage.getItem(GKEY) || ''; }catch(e){ return ''; } };
 const BUILD_GH = true;
-const APP_VER = '2.0';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
+const APP_VER = '2.1';   /* GitHub판은 빌드할 때 버전 번호로 바뀜 */
 const GEM_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 const AUTO_AI_EN = !BUILD_GH;   /* GitHub판은 영문 변환에 AI를 쓰지 않음(무료 할당량 아끼기) */
 async function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
@@ -611,29 +611,80 @@ function shrink(img, max = 1024){
 
 /* ================= label photo cropper ================= */
 /* 한 장의 세로 사진에서 라벨을 두 번 잘라냄: 1) 본 라벨  2) 병목(어깨) 라벨 */
+/* 손가락 제스처 직후 첫 탭의 click이 빠지는 기기가 있어, 손을 뗄 때도 한 번만 실행 */
+let swallowClickUntil = 0;
+document.addEventListener('click', e => { if(Date.now() < swallowClickUntil){ e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+function onTap(el, fn){ if(!el) return; let last = 0; const fire = e => { const n = Date.now(); if(n - last < 500) return; last = n; fn(e); };
+  el.addEventListener('click', fire);
+  /* 손을 뗄 때 실행했으면, 뒤따라오는 click이 바뀐 화면의 다른 버튼을 누르지 않게 잠깐 막음 */
+  el.addEventListener('pointerup', e => { if(e.pointerType === 'mouse') return; swallowClickUntil = Date.now() + 450; fire(e); }); }
+/* 라벨 맞추기: 한 손가락 = 옮기기, 두 손가락 = 벌려서 확대·비틀어서 회전. 확대 막대와 회전 막대도 함께 */
 function cropStep(img, o){
   const tall = o.r.h > o.r.w;
   openSheet(`<div class="muted small" style="font-weight:700;color:var(--wine)">${o.step}</div><h2 style="margin-top:2px">${o.title}</h2>
     <p class="muted small" style="margin-top:-8px">${o.desc}</p>
     <div class="crop" id="cr" style="${tall ? 'height:min(50vh,400px)' : 'width:min(100%,330px)'};aspect-ratio:${o.r.w}/${o.r.h}"></div>
+    <p class="note" style="text-align:center;margin:-4px 0 10px">두 손가락으로 벌리면 확대, 비틀면 회전돼요</p>
     <div class="sl"><div class="h"><span>확대</span></div><input type="range" id="cz" min="0.3" max="4" step="0.01" value="1"></div>
+    <div class="sl"><div class="h"><span>회전</span><span><em id="crv">0°</em> <button type="button" class="btn soft sm" id="crr" style="min-height:30px;padding:3px 10px;margin-left:6px">똑바로</button></span></div><input type="range" id="crt" min="-45" max="45" step="0.5" value="0"></div>
     <button class="btn block" id="cok">${o.ok}</button>${o.skip ? `<button class="btn soft block" style="margin-top:8px" id="csk">${o.skip}</button>` : ''}`, { onMount(p){
-    const box = p.querySelector('#cr'), z = p.querySelector('#cz'); box.appendChild(img);
-    let W, H, s0, sc, x = 0, y = 0;
-    const clamp = () => { x = Math.min(0, Math.max(W - img.naturalWidth * sc, x)); y = Math.min(0, Math.max(H - img.naturalHeight * sc, y)); };
-    const draw = () => { clamp(); img.style.transform = `translate(${x}px,${y}px) scale(${sc})`; };
-    const sMin = () => Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const box = p.querySelector('#cr'), z = p.querySelector('#cz'), rt = p.querySelector('#crt'), rv = p.querySelector('#crv');
+    box.appendChild(img); img.style.transformOrigin = '0 0';
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    let W, H, s0, sc, th = 0, cx = 0, cy = 0;   /* cx,cy = 사진 가운데가 틀 안에서 놓인 위치, th = 회전(라디안) */
+    const DEG = Math.PI / 180;
+    const sMin = () => { const c = Math.abs(Math.cos(th)), s = Math.abs(Math.sin(th)); return Math.max((W * c + H * s) / iw, (W * s + H * c) / ih); };
+    const clamp = () => {
+      sc = Math.max(sc, sMin(), 0.0001);
+      for(let k = 0; k < 2; k++){   /* 틀의 네 귀퉁이가 사진 밖으로 나가지 않게 가운데를 밀어줌 */
+        const cs = Math.cos(-th), sn = Math.sin(-th); let dx = 0, dy = 0;
+        for(const [px, py] of [[0, 0], [W, 0], [0, H], [W, H]]){
+          const vx = px - cx, vy = py - cy; const lx = (vx * cs - vy * sn) / sc, ly = (vx * sn + vy * cs) / sc;
+          if(lx > iw / 2) dx = Math.max(dx, lx - iw / 2); if(lx < -iw / 2) dx = Math.min(dx, lx + iw / 2);
+          if(ly > ih / 2) dy = Math.max(dy, ly - ih / 2); if(ly < -ih / 2) dy = Math.min(dy, ly + ih / 2);
+        }
+        if(!dx && !dy) break;
+        const c2 = Math.cos(th), s2 = Math.sin(th); cx += (dx * c2 - dy * s2) * sc; cy += (dx * s2 + dy * c2) * sc;
+      }
+    };
+    const sync = () => { z.value = (sc / s0).toFixed(3); rt.value = (th / DEG).toFixed(1); rv.textContent = Math.round(th / DEG) + '°'; };
+    const draw = () => { clamp(); img.style.transform = `translate(${cx}px,${cy}px) rotate(${th}rad) scale(${sc}) translate(${-iw / 2}px,${-ih / 2}px)`; sync(); };
     requestAnimationFrame(() => { const r = box.getBoundingClientRect(); W = r.width; H = r.height;
-      s0 = W / (img.naturalWidth * o.fw); sc = Math.max(s0, sMin()); z.min = (sMin() / s0).toFixed(3); z.value = sc / s0;
-      x = W / 2 - img.naturalWidth * o.cx * sc; y = H / 2 - img.naturalHeight * o.cy * sc; draw(); });
-    z.oninput = () => { const cx = (W / 2 - x) / sc, cy = (H / 2 - y) / sc; sc = Math.max(sMin(), s0 * z.value); x = W / 2 - cx * sc; y = H / 2 - cy * sc; draw(); };
-    let drag = null;
-    box.onpointerdown = e => { drag = {px:e.clientX, py:e.clientY, x, y}; box.setPointerCapture(e.pointerId); };
-    box.onpointermove = e => { if(!drag) return; x = drag.x + e.clientX - drag.px; y = drag.y + e.clientY - drag.py; draw(); };
-    box.onpointerup = box.onpointercancel = () => drag = null;
-    p.querySelector('#cok').onclick = () => { const c = document.createElement('canvas'); c.width = o.out[0]; c.height = o.out[1];
-      c.getContext('2d').drawImage(img, -x / sc, -y / sc, W / sc, H / sc, 0, 0, c.width, c.height); o.done(c.toDataURL('image/jpeg', .82)); };
-    const sk = p.querySelector('#csk'); if(sk) sk.onclick = () => o.done('');
+      s0 = W / (iw * o.fw); sc = Math.max(s0, sMin()); z.min = Math.min(1, sMin() / s0).toFixed(3);
+      cx = W / 2 - (iw * o.cx - iw / 2) * sc; cy = H / 2 - (ih * o.cy - ih / 2) * sc; draw(); });
+    /* 확대·회전은 틀 가운데를 기준으로 */
+    const around = (nsc, nth, ax = W / 2, ay = H / 2) => { const k = nsc / sc, d = nth - th, c = Math.cos(d), s = Math.sin(d);
+      const vx = cx - ax, vy = cy - ay; cx = ax + (vx * c - vy * s) * k; cy = ay + (vx * s + vy * c) * k; sc = nsc; th = nth; };
+    z.oninput = () => { around(Math.max(sMin(), s0 * z.value), th); draw(); };
+    rt.oninput = () => { around(sc, rt.value * DEG); draw(); };
+    onTap(p.querySelector('#crr'), () => { around(sc, 0); draw(); });
+    /* 손가락 제스처 */
+    const pts = new Map(); let g = null;
+    const local = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const start = () => { const a = [...pts.values()];
+      if(a.length === 1) g = {mode:1, x:a[0][0], y:a[0][1], cx, cy};
+      else if(a.length >= 2){ const [p1, p2] = a; g = {mode:2, d:Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1, a:Math.atan2(p2[1] - p1[1], p2[0] - p1[0]),
+        mx:(p1[0] + p2[0]) / 2, my:(p1[1] + p2[1]) / 2, cx, cy, sc, th}; }
+      else g = null; };
+    box.onpointerdown = e => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e)); start(); e.preventDefault(); };
+    box.onpointermove = e => { if(!pts.has(e.pointerId) || !g) return; pts.set(e.pointerId, local(e)); const a = [...pts.values()];
+      if(g.mode === 1 && a.length === 1){ cx = g.cx + a[0][0] - g.x; cy = g.cy + a[0][1] - g.y; }
+      else if(g.mode === 2 && a.length >= 2){
+        const [p1, p2] = a, d = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1, an = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
+        const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
+        let nth = g.th + (an - g.a); nth = Math.max(-45 * DEG, Math.min(45 * DEG, nth)); if(Math.abs(nth) < 1.5 * DEG) nth = 0;   /* 거의 똑바르면 0°에 붙임 */
+        const k = Math.max(sMin(), Math.min(s0 * 6, g.sc * d / g.d)) / g.sc, dt = nth - g.th, c = Math.cos(dt), s = Math.sin(dt);
+        const vx = g.cx - g.mx, vy = g.cy - g.my; cx = mx + (vx * c - vy * s) * k; cy = my + (vx * s + vy * c) * k; sc = g.sc * k; th = nth;
+      }
+      draw(); };
+    const end = e => { pts.delete(e.pointerId); start(); };
+    box.onpointerup = box.onpointercancel = end;
+    box.onwheel = e => { e.preventDefault(); const [ax, ay] = local(e); around(Math.max(sMin(), Math.min(s0 * 6, sc * (e.deltaY < 0 ? 1.08 : 1 / 1.08))), th, ax, ay); draw(); };
+    onTap(p.querySelector('#cok'), () => { const c = document.createElement('canvas'); c.width = o.out[0]; c.height = o.out[1];
+      const g2 = c.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c.width, c.height);
+      g2.scale(c.width / W, c.height / H); g2.translate(cx, cy); g2.rotate(th); g2.scale(sc, sc); g2.drawImage(img, -iw / 2, -ih / 2);
+      o.done(c.toDataURL('image/jpeg', .82)); });
+    onTap(p.querySelector('#csk'), () => o.done(''));
   }});
 }
 function cropLabel(file, done){
